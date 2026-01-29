@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>健身紀錄 Pro</title>
+    
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#f5efe6">
+    <link rel="icon" type="image/png" href="https://img.icons8.com/fluency-systems-filled/96/a3b18a/weightlifting.png">
+
+    <style>
+        /* 徹底解決字體與新細明體問題 */
+        * {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body { 
+            background: #f5efe6; color: #5f5f5f;
+            margin: 0; padding: 15px; font-size: 14px; overflow-x: hidden;
+        }
+
+        /* 側邊欄修正：完全隱藏在螢幕外，避免殘影 */
+        .sidebar {
+            position: fixed; top: 0; left: -310px; 
+            width: 280px; height: 100%;
+            background: #ffffff; 
+            transition: left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            z-index: 1001; padding: 30px 20px;
+        }
+        .sidebar.open { left: 0px !important; box-shadow: 10px 0 30px rgba(0,0,0,0.1); }
+
+        .overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.2); display: none; z-index: 1000;
+            backdrop-filter: blur(2px);
+        }
+
+        /* 沉浸式 UI：下拉選單 */
+        .select-wrapper { flex: 2.5; position: relative; }
+        .custom-select { 
+            width: 100%; border: 1px solid #eaddcf; border-radius: 8px; padding: 10px;
+            background: #ffffff; font-size: 14px; color: #5f5f5f;
+            -webkit-appearance: none; appearance: none; outline: none;
+        }
+        .select-wrapper::after {
+            content: "▼"; font-size: 8px; color: #eaddcf;
+            position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+            pointer-events: none;
+        }
+
+        /* 卡片與按鈕 */
+        .card { background: #ffffff; border-radius: 18px; padding: 15px; box-shadow: 0 4px 12px rgba(0,0,0,0.02); }
+        .ex-row { display: flex; gap: 8px; align-items: center; padding: 12px 0; border-bottom: 1px solid #f9f9f9; }
+        .btn { border: none; border-radius: 12px; padding: 15px; font-weight: bold; cursor: pointer; font-size: 14px; width: 100%; transition: 0.2s; }
+        .btn-add { background: #e2d5f3; color: #7a6a8f; }
+        .btn-save { background: #e2f0d9; color: #6d7a65; }
+
+        /* 週曆 */
+        .week-nav { display:flex; justify-content:space-between; background:#fff; padding:10px; border-radius:15px; margin-bottom:15px; }
+        .day-btn { text-align:center; flex:1; padding:8px 0; border-radius:10px; cursor:pointer; }
+        .day-btn.active { background:#d6e6f2; font-weight:bold; color:#4a5a6a; }
+    </style>
+</head>
+<body>
+
+<div class="overlay" id="overlay" onclick="toggleSettings()"></div>
+
+<div class="sidebar" id="sidebar">
+    <h2 style="font-size: 20px; margin-bottom: 20px;">動作管理</h2>
+    <input type="text" id="newExInput" placeholder="輸入新動作..." style="width:100%; padding:12px; border:1px solid #eaddcf; border-radius:10px;">
+    <button class="btn btn-add" onclick="manageOption('ADD')" style="margin-top: 10px;">確認新增</button>
+    <div id="manageList" style="margin-top:20px;"></div>
+</div>
+
+<div class="container">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+        <button onclick="toggleSettings()" style="background:none; border:none; font-size:28px; color:#5f5f5f;">☰</button>
+        <input type="date" id="targetDate" onchange="onDateChange()" style="border:none; background:transparent; color:#bbb; font-size:12px;">
+    </div>
+
+    <div id="weekSelector" class="week-nav"></div>
+
+    <div class="card">
+        <div id="exerciseList"></div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:15px;">
+            <button class="btn btn-add" onclick="addEx()">增加動作</button>
+            <button class="btn btn-save" onclick="saveAll()">儲存紀錄</button>
+        </div>
+    </div>
+    <div id="historyAction" style="display:none; margin-top:15px;">
+        <button class="btn" style="background: #d6e6f2; color: #5a6d7a;" onclick="copyToToday()">載入至今天紀錄</button>
+    </div>
+</div>
+
+<script>
+    let exOptions = JSON.parse(localStorage.getItem('gym_options')) || ["腿推", "胸推", "深蹲", "硬舉", "肩推"];
+    let db = JSON.parse(localStorage.getItem('gym_v12_db')) || {};
+    const todayStr = new Date().toLocaleDateString('en-CA');
+    document.getElementById('targetDate').value = todayStr;
+
+    function toggleSettings() {
+        const sb = document.getElementById('sidebar');
+        const ol = document.getElementById('overlay');
+        const isOpen = sb.classList.toggle('open');
+        ol.style.display = isOpen ? 'block' : 'none';
+        if(isOpen) renderManageList();
+    }
+
+    function renderManageList() {
+        const list = document.getElementById('manageList');
+        list.innerHTML = exOptions.map((ex, i) => `
+            <div style="display:flex; justify-content:space-between; align-items:center; background:#fafafa; padding:12px; border-radius:10px; margin-bottom:8px;">
+                <span style="font-weight:500;">${ex}</span>
+                <div>
+                    <button style="border:none; background:#d6e6f2; padding:5px 10px; border-radius:6px;" onclick="manageOption('EDIT', ${i})">改</button>
+                    <button style="border:none; background:#fde2e2; padding:5px 10px; border-radius:6px; margin-left:5px;" onclick="manageOption('DEL', ${i})">刪</button>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    function manageOption(type, index) {
+        if (type === 'ADD') {
+            const val = document.getElementById('newExInput').value.trim();
+            if (val) exOptions.push(val);
+            document.getElementById('newExInput').value = '';
+        } else if (type === 'EDIT') {
+            const val = prompt("修改動作名稱", exOptions[index]);
+            if (val && val.trim()) exOptions[index] = val.trim();
+        } else if (type === 'DEL') {
+            if (confirm("確定要刪除嗎？")) exOptions.splice(index, 1);
+        }
+        localStorage.setItem('gym_options', JSON.stringify(exOptions));
+        renderManageList();
+        refreshAllSelects();
+    }
+
+    function renderWeek() {
+        const nav = document.getElementById('weekSelector'); nav.innerHTML = '';
+        const selected = new Date(document.getElementById('targetDate').value);
+        const start = new Date(selected);
+        start.setDate(selected.getDate() - (selected.getDay() === 0 ? 6 : selected.getDay() - 1));
+        for (let i = 0; i < 7; i++) {
+            const d = new Date(start); d.setDate(start.getDate() + i);
+            const s = d.toLocaleDateString('en-CA');
+            const btn = document.createElement('div');
+            btn.className = `day-btn ${s === document.getElementById('targetDate').value ? 'active' : ''}`;
+            btn.onclick = () => { document.getElementById('targetDate').value = s; onDateChange(); };
+            btn.innerHTML = `<span style="font-size:10px; display:block; opacity:0.5;">${['一','二','三','四','五','六','日'][i]}</span>${d.getDate()}`;
+            nav.appendChild(btn);
+        }
+    }
+
+    function addEx(data = null) {
+        const container = document.getElementById('exerciseList');
+        const div = document.createElement('div');
+        div.className = 'ex-row';
+        div.innerHTML = `
+            <div class="select-wrapper">
+                <select class="custom-select">
+                    ${exOptions.map(ex => `<option value="${ex}" ${data && data.name === ex ? 'selected' : ''}>${ex}</option>`).join('')}
+                </select>
+            </div>
+            <div class="input-wrapper">
+                <input type="number" class="input-small" value="${data?data.w:''}" placeholder="0" inputmode="decimal">
+                <span class="unit-hint">kg</span>
+            </div>
+            <div class="input-wrapper">
+                <input type="number" class="input-small" value="${data?data.r:''}" placeholder="0" inputmode="numeric">
+                <span class="unit-hint">下</span>
+            </div>
+            <div class="input-wrapper">
+                <input type="number" class="input-small" value="${data?data.s:''}" placeholder="0" inputmode="numeric">
+                <span class="unit-hint">組</span>
+            </div>
+            <div class="del-btn" onclick="this.parentElement.remove()">✕</div>
+        `;
+        container.appendChild(div);
+    }
+
+    function refreshAllSelects() {
+        document.querySelectorAll('.custom-select').forEach(s => {
+            const cur = s.value;
+            s.innerHTML = exOptions.map(ex => `<option value="${ex}" ${cur === ex ? 'selected' : ''}>${ex}</option>`).join('');
+        });
+    }
+
+    function onDateChange() { renderWeek(); loadData(); }
+    function saveAll() {
+        const rows = document.querySelectorAll('.ex-row');
+        db[document.getElementById('targetDate').value] = Array.from(rows).map(r => ({
+            name: r.querySelector('.custom-select').value,
+            w: r.querySelector('.input-small:nth-of-type(1)').value,
+            r: r.querySelector('.input-small:nth-of-type(2)').value,
+            s: r.querySelector('.input-small:nth-of-type(3)').value
+        }));
+        localStorage.setItem('gym_v12_db', JSON.stringify(db));
+        alert('儲存成功');
+        loadData();
+    }
+
+    function loadData() {
+        const container = document.getElementById('exerciseList'); container.innerHTML = '';
+        const data = db[document.getElementById('targetDate').value];
+        if (data && data.length > 0) {
+            data.forEach(d => addEx(d));
+            document.getElementById('historyAction').style.display = (document.getElementById('targetDate').value === todayStr) ? "none" : "block";
+        } else {
+            document.getElementById('historyAction').style.display = "none";
+            if (document.getElementById('targetDate').value === todayStr) addEx();
+        }
+    }
+
+    function copyToToday() {
+        db[todayStr] = JSON.parse(JSON.stringify(db[document.getElementById('targetDate').value]));
+        document.getElementById('targetDate').value = todayStr;
+        onDateChange();
+    }
+
+    renderWeek(); loadData();
+</script>
+</body>
+</html>
